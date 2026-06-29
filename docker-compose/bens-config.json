@@ -1,0 +1,23 @@
+{
+    "subgraphs_reader": {
+        "refresh_cache_schedule": "0 0 */5 * * *",
+        "refresh_cache_disabled": true,
+        "networks": {
+            "1370": {
+                "blockscout": {
+                    "url": "http://ramestta-backend:4000"
+                },
+                "use_protocols": ["rns"],
+                "rpc_url": "http://host.docker.internal:8545"
+            }
+        },
+        "protocols": {
+            "rns": {
+                "tld_list": ["rama"],
+                "network_id": 1370,
+                "subgraph_name": "rns-subgraph",
+                "address_resolve_technique": "all_domains"
+            }
+        }
+    }
+}

@@ -1,0 +1,206 @@
+# Ramestta Blockscout Docker Compose
+# ===================================
+# This configuration is for running Blockscout customized for Ramestta blockchain
+# Ports: Backend: 4001, Frontend: 3001, DB: 7442, Stats-DB: 7443
+# (Different ports to avoid conflict with existing Blockscout instance)
+
+version: '3.9'
+
+services:
+  # Redis for caching
+  redis-db:
+    image: 'redis:alpine'
+    container_name: ramestta-redis-db
+    restart: always
+    command: redis-server
+    volumes:
+      - ./ramestta-redis-data:/data
+    networks:
+      - ramestta-network
+
+  # Database initialization
+  db-init:
+    image: postgres:14
+    volumes:
+      - ./ramestta-db-data:/var/lib/postgresql/data
+    entrypoint:
+      - sh
+      - -c
+      - |
+        chown -R 2000:2000 /var/lib/postgresql/data
+    networks:
+      - ramestta-network
+
+  # Main PostgreSQL database
+  db:
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    image: postgres:14
+    user: 2000:2000
+    shm_size: 2g
+    restart: always
+    container_name: 'ramestta-db'
+    command: postgres -c 'max_connections=800' -c 'client_connection_check_interval=60000' -c 'idle_in_transaction_session_timeout=120000' -c 'idle_session_timeout=300000' -c 'tcp_keepalives_idle=60' -c 'tcp_keepalives_interval=10' -c 'tcp_keepalives_count=3'
+    environment:
+      POSTGRES_DB: 'blockscout'
+      POSTGRES_USER: 'blockscout'
+      POSTGRES_PASSWORD: 'ceWb1MeLBEeOIfk65gU8EjF8'
+    ports:
+      - "7442:5432"
+    volumes:
+      - ./ramestta-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blockscout -d blockscout"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ramestta-network
+
+  # Blockscout Backend
+  backend:
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-db:
+        condition: service_started
+    image: ghcr.io/blockscout/blockscout:latest
+    pull_policy: always
+    restart: always
+    stop_grace_period: 5m
+    container_name: 'ramestta-backend'
+    command: sh -c "bin/blockscout eval \"Elixir.Explorer.ReleaseTasks.create_and_migrate()\" && bin/blockscout start"
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    env_file:
+      - ./envs/ramestta-backend.env
+    environment:
+      DATABASE_URL: postgresql://blockscout:ceWb1MeLBEeOIfk65gU8EjF8@ramestta-db:5432/blockscout
+      ACCOUNT_REDIS_URL: redis://ramestta-redis-db:6379
+      MICROSERVICE_SIG_PROVIDER_URL: http://ramestta-sig-provider:8050/
+      MICROSERVICE_VISUALIZE_SOL2UML_URL: http://ramestta-visualizer:8050/
+    ports:
+      - "4001:4000"
+    volumes:
+      - ./ramestta-logs/:/app/logs/
+      - ./ramestta-dets/:/app/dets/
+    networks:
+      - ramestta-network
+
+  # Visualizer microservice
+  visualizer:
+    image: ghcr.io/blockscout/visualizer:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    container_name: 'ramestta-visualizer'
+    env_file:
+      - ./envs/common-visualizer.env
+    ports:
+      - "8153:8050"
+    networks:
+      - ramestta-network
+
+  # Signature provider microservice
+  sig-provider:
+    image: ghcr.io/blockscout/sig-provider:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    container_name: 'ramestta-sig-provider'
+    networks:
+      - ramestta-network
+
+  # Stats database initialization
+  stats-db-init:
+    image: postgres:14
+    volumes:
+      - ./ramestta-stats-db-data:/var/lib/postgresql/data
+    entrypoint:
+      - sh
+      - -c
+      - |
+        chown -R 2000:2000 /var/lib/postgresql/data
+    networks:
+      - ramestta-network
+
+  # Stats PostgreSQL database
+  stats-db:
+    depends_on:
+      stats-db-init:
+        condition: service_completed_successfully
+    image: postgres:17
+    user: 2000:2000
+    shm_size: 256m
+    restart: always
+    container_name: 'ramestta-stats-db'
+    command: postgres -c 'max_connections=200'
+    environment:
+      POSTGRES_DB: 'stats'
+      POSTGRES_USER: 'stats'
+      POSTGRES_PASSWORD: 'n0uejXPl61ci6ldCuE2gQU5Y'
+    ports:
+      - "7443:5432"
+    volumes:
+      - ./ramestta-stats-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stats -d stats"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ramestta-network
+
+  # Stats service
+  stats:
+    depends_on:
+      stats-db:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    image: ghcr.io/blockscout/stats:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    container_name: 'ramestta-stats'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    env_file:
+      - ./envs/common-stats.env
+    environment:
+      STATS__DB_URL: postgres://stats:n0uejXPl61ci6ldCuE2gQU5Y@ramestta-stats-db:5432/stats
+      STATS__BLOCKSCOUT_DB_URL: postgresql://stats_reader:StatsReader_oP9fk2X4QwLpZmRn@ramestta-db:5432/blockscout
+      STATS__CREATE_DATABASE: "true"
+      STATS__RUN_MIGRATIONS: "true"
+    ports:
+      - "8082:8050"
+    networks:
+      - ramestta-network
+
+  # Frontend
+  frontend:
+    depends_on:
+      - backend
+    image: ghcr.io/blockscout/frontend:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    container_name: 'ramestta-frontend'
+    env_file:
+      - ./envs/ramestta-frontend.env
+    environment:
+      NEXT_PUBLIC_API_HOST: localhost
+      NEXT_PUBLIC_API_PORT: "4001"
+      NEXT_PUBLIC_STATS_API_HOST: http://localhost:8082
+      NEXT_PUBLIC_VISUALIZE_API_HOST: http://localhost:8153
+    ports:
+      - "3001:3000"
+    networks:
+      - ramestta-network
+
+networks:
+  ramestta-network:
+    driver: bridge

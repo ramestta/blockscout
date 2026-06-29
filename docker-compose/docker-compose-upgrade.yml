@@ -1,0 +1,210 @@
+version: '3.9'
+
+services:
+  ramestta-backend:
+    image: ghcr.io/blockscout/blockscout:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    mem_limit: 6g
+    memswap_limit: 8g
+    cpus: 2.0
+    stop_grace_period: 5m
+    container_name: 'ramestta-backend'
+    command: sh -c "bin/blockscout eval \"Elixir.Explorer.ReleaseTasks.create_and_migrate()\" && bin/blockscout start"
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    env_file:
+      - ./envs/ramestta-backend.env
+    ports:
+      - "4001:4000"
+    networks:
+      - default
+      - existing-network
+
+  ramestta-frontend:
+    depends_on:
+      - ramestta-backend
+    image: ghcr.io/blockscout/frontend:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    container_name: 'ramestta-frontend'
+    env_file:
+      - ./envs/ramestta-frontend.env
+    environment:
+      NEXT_PUBLIC_API_HOST: latest-backendapi.ramascan.com
+      NEXT_PUBLIC_API_PROTOCOL: https
+      NEXT_PUBLIC_API_WEBSOCKET_PROTOCOL: wss
+      NEXT_PUBLIC_STATS_API_HOST: https://latest-stats-services.ramascan.com
+      NEXT_PUBLIC_VISUALIZE_API_HOST: https://latest-backendapi.ramascan.com
+      NEXT_PUBLIC_NETWORK_NAME: Ramestta
+      NEXT_PUBLIC_NETWORK_SHORT_NAME: RAMA
+      NEXT_PUBLIC_NETWORK_ID: "1370"
+      NEXT_PUBLIC_NETWORK_CURRENCY_NAME: RAMA
+      NEXT_PUBLIC_NETWORK_CURRENCY_SYMBOL: RAMA
+      NEXT_PUBLIC_NETWORK_CURRENCY_DECIMALS: "18"
+      NEXT_PUBLIC_NETWORK_RPC_URL: https://blockchain.ramestta.com
+      NEXT_PUBLIC_APP_HOST: ramascan.com
+      NEXT_PUBLIC_APP_PROTOCOL: https
+      NEXT_PUBLIC_APP_ENV: production
+      NEXT_PUBLIC_HOMEPAGE_CHARTS: "['daily_txs']"
+      NEXT_PUBLIC_IS_TESTNET: "false"
+    ports:
+      - "3001:3000"
+    networks:
+      - default
+      - existing-network
+
+  ramestta-stats:
+    image: ghcr.io/blockscout/stats:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    container_name: 'ramestta-stats'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    environment:
+      - STATS__DB_URL=postgresql://stats:n0uejXPl61ci6ldCuE2gQU5Y@stats-postgres:5432/stats
+      - STATS__BLOCKSCOUT_DB_URL=postgresql://blockscout:ceWb1MeLBEeOIfk65gU8EjF8@db:5432/blockscout
+      - STATS__BLOCKSCOUT_API_URL=http://ramestta-backend:4000
+      - STATS__CREATE_DATABASE=true
+      - STATS__RUN_MIGRATIONS=true
+      - STATS__SERVER__HTTP__ENABLED=true
+      - STATS__SERVER__HTTP__ADDR=0.0.0.0:8050
+      - STATS__SERVER__HTTP__MAX_BODY_SIZE=2097152
+      - STATS__SERVER__HTTP__CORS__ENABLED=true
+      - STATS__SERVER__HTTP__CORS__ALLOWED_ORIGIN=https://ramascan.com
+      - STATS__SERVER__HTTP__CORS__ALLOWED_METHODS=GET,POST,OPTIONS
+      - STATS__SERVER__HTTP__CORS__ALLOWED_CREDENTIALS=true
+      - STATS__FORCE_UPDATE_ON_START=true
+      - STATS__CONCURRENT_START_UPDATES=1
+      - STATS__DEFAULT_SCHEDULE=0 0 1 * * * *
+      - RUST_BACKTRACE=1
+    ports:
+      - "8082:8050"
+    networks:
+      - default
+      - existing-network
+
+  # User Operations Indexer (Account Abstraction ERC-4337)
+  user-ops-indexer:
+    image: ghcr.io/blockscout/user-ops-indexer:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    container_name: 'ramestta-user-ops'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    environment:
+      - USER_OPS_INDEXER__DATABASE__CONNECT__URL=postgresql://blockscout:ceWb1MeLBEeOIfk65gU8EjF8@db:5432/blockscout
+      - USER_OPS_INDEXER__DATABASE__CREATE_DATABASE=false
+      - USER_OPS_INDEXER__DATABASE__RUN_MIGRATIONS=true
+      - USER_OPS_INDEXER__INDEXER__RPC_URL=http://host.docker.internal:8545
+      - USER_OPS_INDEXER__INDEXER__CONCURRENCY=10
+      - USER_OPS_INDEXER__INDEXER__ENTRYPOINTS__V06=true
+      - USER_OPS_INDEXER__INDEXER__ENTRYPOINTS__V06_ENTRY_POINT=0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789
+      - USER_OPS_INDEXER__INDEXER__ENTRYPOINTS__V07=true
+      - USER_OPS_INDEXER__INDEXER__ENTRYPOINTS__V07_ENTRY_POINT=0x0000000071727De22E5E9d8BAf0edAc6f37da032
+      - USER_OPS_INDEXER__INDEXER__REALTIME__ENABLED=true
+      - USER_OPS_INDEXER__SERVER__HTTP__ENABLED=true
+      - USER_OPS_INDEXER__SERVER__HTTP__ADDR=0.0.0.0:8050
+      - USER_OPS_INDEXER__SERVER__HTTP__CORS__ENABLED=true
+      - USER_OPS_INDEXER__SERVER__HTTP__CORS__ALLOWED_ORIGIN=*
+      - USER_OPS_INDEXER__SERVER__HTTP__CORS__ALLOWED_METHODS=GET,POST,OPTIONS
+      - RUST_BACKTRACE=1
+    ports:
+      - "8084:8050"
+    networks:
+      - default
+      - existing-network
+
+  # Smart Contract Verifier
+  smart-contract-verifier:
+    image: ghcr.io/blockscout/smart-contract-verifier:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    container_name: 'ramestta-sc-verifier'
+    environment:
+      - SMART_CONTRACT_VERIFIER__SERVER__HTTP__ENABLED=true
+      - SMART_CONTRACT_VERIFIER__SERVER__HTTP__ADDR=0.0.0.0:8050
+      - SMART_CONTRACT_VERIFIER__SERVER__HTTP__CORS__ENABLED=true
+      - SMART_CONTRACT_VERIFIER__SERVER__HTTP__CORS__ALLOWED_ORIGIN=*
+      - SMART_CONTRACT_VERIFIER__SOLIDITY__ENABLED=true
+      - SMART_CONTRACT_VERIFIER__SOLIDITY__COMPILERS_DIR=/tmp/solidity-compilers
+      - SMART_CONTRACT_VERIFIER__SOLIDITY__REFRESH_VERSIONS_SCHEDULE=0 0 * * * * *
+      - SMART_CONTRACT_VERIFIER__VYPER__ENABLED=true
+      - SMART_CONTRACT_VERIFIER__VYPER__COMPILERS_DIR=/tmp/vyper-compilers
+      - SMART_CONTRACT_VERIFIER__VYPER__REFRESH_VERSIONS_SCHEDULE=0 0 * * * * *
+      - SMART_CONTRACT_VERIFIER__SOURCIFY__ENABLED=true
+      - SMART_CONTRACT_VERIFIER__SOURCIFY__API_URL=https://sourcify.dev/server/
+      - RUST_BACKTRACE=1
+    ports:
+      - "8085:8050"
+    networks:
+      - default
+      - existing-network
+
+  # Graph Node for Name Services (BENS)
+  graph-node:
+    image: graphprotocol/graph-node:latest
+    pull_policy: always
+    restart: always
+    container_name: 'ramestta-graph-node'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    environment:
+      - postgres_host=db
+      - postgres_port=5432
+      - postgres_user=blockscout
+      - postgres_pass=ceWb1MeLBEeOIfk65gU8EjF8
+      - postgres_db=graph_node
+      - ipfs=http://ipfs-node:5001
+      - ethereum=ramestta:http://host.docker.internal:8545
+      - GRAPH_LOG=info
+      - ETHEREUM_REORG_THRESHOLD=50
+      - ETHEREUM_ANCESTOR_COUNT=50
+    ports:
+      - "8000:8000"
+      - "8001:8001"
+      - "8020:8020"
+      - "8030:8030"
+      - "8040:8040"
+    networks:
+      - default
+      - existing-network
+
+  # BENS - Blockscout ENS (Name Service)
+  bens:
+    image: ghcr.io/blockscout/bens:latest
+    pull_policy: always
+    platform: linux/amd64
+    restart: always
+    container_name: 'ramestta-bens'
+    depends_on:
+      - graph-node
+    volumes:
+      - ./bens-config.json:/app/config/config.json:ro
+    environment:
+      - BENS__DATABASE__CONNECT__URL=postgresql://blockscout:ceWb1MeLBEeOIfk65gU8EjF8@db:5432/graph_node
+      - BENS__DATABASE__CREATE_DATABASE=true
+      - BENS__DATABASE__RUN_MIGRATIONS=true
+      - BENS__CONFIG=/app/config/config.json
+      - BENS__SERVER__HTTP__ENABLED=true
+      - BENS__SERVER__HTTP__ADDR=0.0.0.0:8050
+      - BENS__SERVER__HTTP__CORS__ENABLED=true
+      - BENS__SERVER__HTTP__CORS__ALLOWED_ORIGIN=*
+      - BENS__SERVER__HTTP__CORS__ALLOWED_METHODS=GET,POST,PUT,DELETE,OPTIONS
+      - BENS__SERVER__HTTP__CORS__ALLOWED_CREDENTIALS=true
+      - RUST_BACKTRACE=1
+    ports:
+      - "8083:8050"
+    networks:
+      - default
+      - existing-network
+
+networks:
+  existing-network:
+    external: true
+    name: docker-compose_default
